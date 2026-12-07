@@ -1,0 +1,1 @@
+export default function StatusFilter({value,onChange}){return <label className="filter">Filter status<select value={value} onChange={e=>onChange(e.target.value)}>{['all','pending','in_progress','completed'].map(v=><option key={v} value={v}>{v.replace('_',' ')}</option>)}</select></label>}
