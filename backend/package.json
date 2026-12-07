@@ -1,0 +1,1 @@
+{"name":"tasktrack-backend","version":"1.0.0","private":true,"type":"module","scripts":{"start":"node src/server.js","setup":"node scripts/setup.mjs","test:api":"node scripts/test-api.mjs"},"dependencies":{"express":"^4.21.2","cors":"^2.8.5","dotenv":"^16.4.7","bcrypt":"^6.0.0","jsonwebtoken":"^9.0.2"}}

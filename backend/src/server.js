@@ -1,0 +1,30 @@
+import express from 'express';
+import cors from 'cors';
+import bcrypt from 'bcrypt';
+import jwt from 'jsonwebtoken';
+import dotenv from 'dotenv';
+import {fileURLToPath} from 'node:url';
+import {randomUUID} from 'node:crypto';
+dotenv.config({path:fileURLToPath(new URL('../../.env',import.meta.url))});
+const secret=process.env.JWT_SECRET;
+if(!secret||secret.length<32||secret==='replace-with-random-secret') throw Error('Run npm run setup and configure a strong JWT_SECRET in root .env');
+const app=express(), users=[], tasks=[];
+const fail=(status,message)=>Object.assign(new Error(message),{status});
+const wrap=fn=>(req,res,next)=>Promise.resolve().then(()=>fn(req,res,next)).catch(next);
+app.use((req,res,next)=>{console.log(new Date().toISOString(),req.method,req.path);next()});
+app.use(cors({origin:['http://localhost:5173','http://127.0.0.1:5173']}));app.use(express.json({limit:'100kb'}));
+const api=express.Router();app.use('/api/v1',api);
+const clean=u=>({id:u.id,name:u.name,email:u.email});
+const emailOf=v=>typeof v==='string'?v.trim().toLowerCase():'';
+api.post('/auth/register',wrap(async(req,res)=>{const {name,password}=req.body||{},email=emailOf(req.body?.email);if(typeof name!=='string'||!name.trim()||!/^\S+@\S+\.\S+$/.test(email)||typeof password!=='string'||password.length<6||Buffer.byteLength(password)>72)throw fail(400,'Valid name, email and password (6–72 bytes) required');if(users.some(u=>u.email===email))throw fail(409,'Email already registered');const passwordHash=await bcrypt.hash(password,10);if(users.some(u=>u.email===email))throw fail(409,'Email already registered');const user={id:randomUUID(),name:name.trim(),email,passwordHash};users.push(user);res.status(201).json({success:true,user:clean(user)})}));
+api.post('/auth/login',wrap(async(req,res)=>{const user=users.find(u=>u.email===emailOf(req.body?.email));const password=req.body?.password;if(!user||typeof password!=='string'||Buffer.byteLength(password)>72||!(await bcrypt.compare(password,user.passwordHash)))throw fail(401,'Invalid credentials');res.json({success:true,user:clean(user),token:jwt.sign({sub:user.id},secret,{expiresIn:'1h',algorithm:'HS256'})})}));
+function auth(req,res,next){const match=/^Bearer (\S+)$/.exec(req.headers.authorization||'');if(!match)return next(fail(401,'Bearer token required'));try{const payload=jwt.verify(match[1],secret,{algorithms:['HS256']});req.user=users.find(u=>u.id===payload.sub);if(!req.user)throw Error();}catch{return next(fail(401,'Invalid or expired token'))}next()}
+function validate(body,previous={}){if(!body||typeof body!=='object'||Array.isArray(body))throw fail(400,'Task object required');const allowed=['title','description','assignedTo','priority','status'];if(Object.keys(body).some(k=>!allowed.includes(k)))throw fail(400,'Unknown task field');const t={priority:'medium',status:'pending',description:'',...previous,...body};if(typeof t.title!=='string'||!t.title.trim())throw fail(400,'Title is required');if(typeof t.description!=='string')throw fail(400,'Description must be text');if(!users.some(u=>u.id===t.assignedTo))throw fail(400,'assignedTo must reference a registered user');if(!['low','medium','high'].includes(t.priority))throw fail(400,'Invalid priority');if(!['pending','in_progress','completed'].includes(t.status))throw fail(400,'Invalid status');return Object.fromEntries(allowed.map(k=>[k,k==='title'?t[k].trim():t[k]]))}
+const view=t=>({...t,assignedTo:clean(users.find(u=>u.id===t.assignedTo))});
+api.get('/tasks',auth,(req,res)=>res.json({success:true,tasks:tasks.map(view)}));
+api.post('/tasks',auth,wrap((req,res)=>{const t={...validate(req.body),id:randomUUID(),createdAt:new Date().toISOString()};tasks.push(t);res.status(201).json({success:true,task:view(t)})}));
+api.put('/tasks/:id',auth,wrap((req,res)=>{const t=tasks.find(t=>t.id===req.params.id);if(!t)throw fail(404,'Task not found');Object.assign(t,validate(req.body,t));res.json({success:true,task:view(t)})}));
+api.delete('/tasks/:id',auth,wrap((req,res)=>{const i=tasks.findIndex(t=>t.id===req.params.id);if(i<0)throw fail(404,'Task not found');tasks.splice(i,1);res.json({success:true,message:'Task deleted'})}));
+app.use((req,res,next)=>next(fail(404,'Route not found')));
+app.use((err,req,res,next)=>{const status=err.status||500;if(status>=500)console.error(err);res.status(status).json({success:false,error:{message:status>=500?'Internal server error':err.message}})});
+app.listen(Number(process.env.PORT||5000),()=>console.log(`TaskTrack API running on http://localhost:${process.env.PORT||5000}/api/v1 (in-memory mode)`));
